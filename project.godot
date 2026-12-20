@@ -1,5 +1,5 @@
 ; Engine configuration file.
-; Godot 4.5 以降で開いてください。
+; Godot 4.5 以降で開いてください（4.8 で動作確認済み）。
 
 config_version=5
 
