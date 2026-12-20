@@ -271,8 +271,9 @@ func _lever() -> void:
 		_show_big("1G連!!", Color(1, 0.85, 0.1))
 		sound.play("renchan")
 		_announce()
-	elif b["new_bonus"] and (randf() < 0.3 or game.in_zone()):
-		# 先告知（通常は3割、連チャンゾーン中は必ず）
+	elif b["new_bonus"] and not b["dup"] and (randf() < 0.3 or game.in_zone()):
+		# レア役との重複は、レア役を見せてから停止後に告知する
+		# 先告知（単独当選は3割、連チャンゾーン中は必ず）
 		_announce()
 
 	if game.in_bonus():

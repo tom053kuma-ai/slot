@@ -27,6 +27,10 @@ var max_chain := 0
 var held_in_chain := false   # 持ち越し中ボーナスが連チャン扱いか
 var chain_payout := 0        # 現在の連チャンでの獲得枚数
 
+# 統計（シミュレーション・データ表示用）
+var rare_hits := {}          # 役 -> 成立回数
+var rare_dup := {}           # 役 -> ボーナス重複回数
+
 func in_bonus() -> bool:
 	return bonus_type != Role.NONE
 
@@ -36,9 +40,10 @@ func in_zone() -> bool:
 func can_start() -> bool:
 	return replay_next or credit >= SlotData.BET
 
-## レバーオン。戻り値: { "new_bonus": bool, "one_g": bool }
+## レバーオン。戻り値: { "new_bonus": bool, "one_g": bool, "dup": bool }
+## dup はレア役とボーナスの重複当選。
 func begin_game() -> Dictionary:
-	var res := {"new_bonus": false, "one_g": false}
+	var res := {"new_bonus": false, "one_g": false, "dup": false}
 	if replay_next:
 		replay_next = false
 	else:
@@ -63,6 +68,16 @@ func begin_game() -> Dictionary:
 			held_in_chain = zone
 			res["new_bonus"] = true
 			flag = Role.NONE
+		elif SlotData.DUP_RATE.has(flag):
+			rare_hits[flag] = rare_hits.get(flag, 0) + 1
+			if bonus_held == Role.NONE:
+				var dup := SlotData.draw_duplicate(flag)
+				if dup != Role.NONE:
+					rare_dup[flag] = rare_dup.get(flag, 0) + 1
+					bonus_held = dup
+					held_in_chain = zone
+					res["new_bonus"] = true
+					res["dup"] = true
 		if zone:
 			zone_left -= 1
 

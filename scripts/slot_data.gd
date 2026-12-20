@@ -63,8 +63,8 @@ const REG_GAMES := 8
 
 ## 通常時の当選確率（1/x）。上から順に抽選範囲を割り当てる。
 const ODDS := [
-	[Role.BIG, 360.0],
-	[Role.REG, 400.0],
+	[Role.BIG, 1000.0],
+	[Role.REG, 1200.0],
 	[Role.REPLAY, 7.3],
 	[Role.BELL, 7.0],
 	[Role.MELON, 80.0],
@@ -76,6 +76,14 @@ const START_CREDIT := 500
 ## 1G連（吉宗風の連チャン）
 ## BIG終了時にこの確率で「次ゲームでBIG確定」を抽選する。
 const RENCHAN_RATE := 0.25
+## レア役のボーナス重複当選（レア役を引いたらボーナス期待度アップ）
+## 役 -> 重複確率。重複したボーナスのうち BIG の割合は DUP_BIG_SHARE。
+const DUP_RATE := {
+	Role.CHERRY: 0.06,
+	Role.MELON: 0.10,
+}
+const DUP_BIG_SHARE := 0.65
+
 ## ボーナス終了後の連チャンゾーン（BIGが当たりやすい区間）
 const ZONE_GAMES := 32
 const ZONE_BIG_ODDS := 128.0
@@ -122,6 +130,12 @@ static func draw_lottery(bonus_held: int, in_zone := false) -> int:
 				return Role.NONE
 			return role
 	return Role.NONE
+
+## レア役成立時の重複ボーナス抽選。戻り値は BIG / REG / NONE。
+static func draw_duplicate(role: int) -> int:
+	if not DUP_RATE.has(role) or randf() >= DUP_RATE[role]:
+		return Role.NONE
+	return Role.BIG if randf() < DUP_BIG_SHARE else Role.REG
 
 ## 停止出目から揃った役を判定。戻り値: [{ "line": int, "role": int }]
 static func evaluate(windows: Array) -> Array:

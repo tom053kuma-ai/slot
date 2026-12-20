@@ -37,6 +37,14 @@ func _init() -> void:
 	print("games=%d payout=%.1f%% BIG=1/%.0f REG=1/%.0f 1G連=%d max_chain=%d unflagged_wins=%d" % [
 		N, 100.0 + 100.0 * float(g.credit - start) / bet, float(N) / g.big_count, float(N) / g.reg_count,
 		renchan_hits, g.max_chain, bad])
+	for role in SlotData.DUP_RATE:
+		var hits: int = g.rare_hits.get(role, 0)
+		var dup: int = g.rare_dup.get(role, 0)
+		print("%s: 1/%.0f  ボーナス重複 %.1f%%" % [SlotData.ROLE_NAMES[role], float(N) / max(hits, 1), 100.0 * dup / max(hits, 1)])
+	var total_bonus := g.big_count + g.reg_count
+	var dup_total := 0
+	for role in g.rare_dup: dup_total += g.rare_dup[role]
+	print("ボーナスのうちレア役重複: %.1f%%" % (100.0 * dup_total / max(total_bonus, 1)))
 	var keys := chains.keys()
 	keys.sort()
 	var total := 0
