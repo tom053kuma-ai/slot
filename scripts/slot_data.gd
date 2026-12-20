@@ -63,15 +63,22 @@ const REG_GAMES := 8
 
 ## 通常時の当選確率（1/x）。上から順に抽選範囲を割り当てる。
 const ODDS := [
-	[Role.BIG, 280.0],
+	[Role.BIG, 360.0],
 	[Role.REG, 400.0],
 	[Role.REPLAY, 7.3],
-	[Role.BELL, 6.0],
+	[Role.BELL, 7.0],
 	[Role.MELON, 80.0],
 	[Role.CHERRY, 36.0],
 ]
 
 const START_CREDIT := 500
+
+## 1G連（吉宗風の連チャン）
+## BIG終了時にこの確率で「次ゲームでBIG確定」を抽選する。
+const RENCHAN_RATE := 0.25
+## ボーナス終了後の連チャンゾーン（BIGが当たりやすい区間）
+const ZONE_GAMES := 32
+const ZONE_BIG_ODDS := 128.0
 
 static func symbol_at(reel: int, index: int) -> int:
 	var s: Array = STRIPS[reel]
@@ -100,11 +107,15 @@ static func is_always_reachable(reel: int, sym: int) -> bool:
 	return max_gap(reel, sym) <= MAX_SLIP + 1
 
 ## 内部抽選。bonus_held が NONE 以外ならボーナスは抽選しない（持ち越し中）。
-static func draw_lottery(bonus_held: int) -> int:
+## in_zone のときは BIG の確率が ZONE_BIG_ODDS に上がる。
+static func draw_lottery(bonus_held: int, in_zone := false) -> int:
 	var r := randf()
 	var acc := 0.0
 	for entry in ODDS:
-		acc += 1.0 / float(entry[1])
+		var odds: float = entry[1]
+		if in_zone and entry[0] == Role.BIG:
+			odds = ZONE_BIG_ODDS
+		acc += 1.0 / odds
 		if r < acc:
 			var role: int = entry[0]
 			if (role == Role.BIG or role == Role.REG) and bonus_held != Role.NONE:

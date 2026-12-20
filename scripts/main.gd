@@ -8,19 +8,7 @@ const SAVE_PATH := "user://save.cfg"
 enum State { IDLE, SPIN }
 
 var state := State.IDLE
-var credit := SlotData.START_CREDIT
-var games := 0
-var big_count := 0
-var reg_count := 0
-
-var flag := Role.NONE        # このゲームの小役フラグ
-var bonus_held := Role.NONE  # 内部成立中（持ち越し中）のボーナス
-var announced := false       # 告知ランプ点灯済みか
-var bonus_type := Role.NONE  # 消化中のボーナス
-var bonus_left := 0
-var replay_next := false
-var aim := Role.NONE
-var allowed: Array = []
+var game := SlotGame.new()
 var stop_targets := {}       # リール番号 -> 停止位置
 var stops_done := 0
 var stops_ready := false
@@ -37,17 +25,20 @@ var credit_label: Label
 var pay_label: Label
 var game_label: Label
 var count_label: Label
+var zone_label: Label
+var flash: ColorRect
+var big_text: Label
 var sound: SlotSound
 
 func _ready() -> void:
 	randomize()
-	_load()
+	game.load_from(SAVE_PATH)
 	sound = SlotSound.new()
 	add_child(sound)
 	_build_ui()
-	if bonus_held != Role.NONE:
+	if game.bonus_held != Role.NONE:
 		# 内部成立を持ち越したまま終了していたら告知ランプを点け直す
-		announced = true
+		game.announced = true
 		_set_lamp(true)
 	_refresh()
 	_set_message("レバーを叩いてスタート")
@@ -68,6 +59,10 @@ func _build_ui() -> void:
 
 	var title := _label("息抜きスロット", 46, Color(1, 0.82, 0.3))
 	col.add_child(title)
+
+	zone_label = _label("", 28, Color(1, 0.55, 0.2))
+	zone_label.custom_minimum_size = Vector2(0, 40)
+	col.add_child(zone_label)
 
 	# 告知ランプ + メッセージ
 	var top_row := HBoxContainer.new()
@@ -133,6 +128,20 @@ func _build_ui() -> void:
 
 	count_label = _label("", 24, Color(0.8, 0.8, 0.9))
 	col.add_child(count_label)
+
+	# 1G連などの全画面演出
+	flash = ColorRect.new()
+	flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	flash.color = Color(1, 1, 1, 0)
+	flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(flash)
+	big_text = _label("", 120, Color(1, 0.9, 0.2))
+	big_text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	big_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	big_text.add_theme_color_override("font_outline_color", Color(0.6, 0, 0))
+	big_text.add_theme_constant_override("outline_size", 24)
+	big_text.modulate.a = 0.0
+	add_child(big_text)
 
 	_set_stop_buttons(false)
 
@@ -202,12 +211,36 @@ func _set_lamp(on: bool) -> void:
 		lamp_label.add_theme_color_override("font_color", Color(0.35, 0.3, 0.35))
 
 func _refresh() -> void:
-	credit_label.text = str(credit)
-	game_label.text = str(games)
-	count_label.text = "BIG %d回　REG %d回" % [big_count, reg_count]
-	lever_button.text = "レバー（リプレイ）" if replay_next else "レバー（3枚BET）"
+	credit_label.text = str(game.credit)
+	game_label.text = str(game.games)
+	count_label.text = "BIG %d回　REG %d回　最高 %d連" % [game.big_count, game.reg_count, game.max_chain]
+	lever_button.text = "レバー（リプレイ）" if game.replay_next else "レバー（3枚BET）"
 	lever_button.disabled = state != State.IDLE
-	refill_button.visible = state == State.IDLE and credit < SlotData.BET and not replay_next
+	refill_button.visible = state == State.IDLE and not game.can_start()
+	var z := ""
+	if game.chain > 0:
+		z = "%d連中（%+d枚）" % [game.chain, game.chain_payout]
+		if game.in_zone():
+			z += "　連チャンゾーン 残り%dG" % game.zone_left
+	zone_label.text = z
+
+func _bonus_text() -> String:
+	return "%s 残り %dG" % ["BIG" if game.bonus_type == Role.BIG else "REG", game.bonus_left]
+
+## 画面全体を光らせて大きな文字を出す演出
+func _show_big(text: String, color: Color) -> void:
+	big_text.text = text
+	big_text.pivot_offset = big_text.size / 2.0
+	big_text.add_theme_color_override("font_color", color)
+	var t := create_tween()
+	flash.color = Color(color.r, color.g, color.b, 0.0)
+	t.tween_property(flash, "color:a", 0.7, 0.08)
+	t.parallel().tween_property(big_text, "modulate:a", 1.0, 0.08)
+	t.tween_property(flash, "color:a", 0.0, 0.4)
+	for i in 3:
+		t.tween_property(big_text, "scale", Vector2(1.08, 1.08), 0.12)
+		t.tween_property(big_text, "scale", Vector2.ONE, 0.12)
+	t.tween_property(big_text, "modulate:a", 0.0, 0.3)
 
 # ---------------------------------------------------------------- 入力
 
@@ -223,45 +256,29 @@ func _unhandled_input(event: InputEvent) -> void:
 func _lever() -> void:
 	if state != State.IDLE:
 		return
-	if replay_next:
-		replay_next = false
-	elif credit < SlotData.BET:
+	if not game.can_start():
 		_set_message("メダルが足りません")
 		return
-	else:
-		credit -= SlotData.BET
+	if not game.replay_next:
 		sound.play("bet")
 	state = State.SPIN
-	games += 1
 	pay_label.text = "0"
 	sound.play("lever")
+	var b := game.begin_game()
 
-	# 内部抽選
-	var new_bonus := false
-	if bonus_type != Role.NONE:
-		flag = Role.BELL
-	else:
-		flag = SlotData.draw_lottery(bonus_held)
-		if flag == Role.BIG or flag == Role.REG:
-			bonus_held = flag
-			new_bonus = true
-			flag = Role.NONE
-	if flag != Role.NONE:
-		aim = flag
-		allowed = [flag]
-	elif bonus_held != Role.NONE:
-		aim = bonus_held
-		allowed = [bonus_held]
-	else:
-		aim = Role.NONE
-		allowed = []
-
-	# 先告知（成立ゲームのレバーオンで3割点灯）
-	if new_bonus and randf() < 0.3:
+	if b["one_g"]:
+		# 1G連：BIG終了直後のレバーオンで告知
+		_show_big("1G連!!", Color(1, 0.85, 0.1))
+		sound.play("renchan")
+		_announce()
+	elif b["new_bonus"] and (randf() < 0.3 or game.in_zone()):
+		# 先告知（通常は3割、連チャンゾーン中は必ず）
 		_announce()
 
-	if bonus_type != Role.NONE:
-		_set_message("%s 残り %dG" % ["BIG" if bonus_type == Role.BIG else "REG", bonus_left])
+	if game.in_bonus():
+		_set_message(_bonus_text())
+	elif game.bonus_held != Role.NONE:
+		_set_message("7を狙え！")
 	else:
 		_set_message("")
 	stop_targets.clear()
@@ -281,7 +298,7 @@ func _stop(i: int) -> void:
 	var r := reels[i]
 	if not r.spinning or r.stopping:
 		return
-	var slip := SlotData.choose_slip(i, r.press_base(), stop_targets, aim, allowed)
+	var slip := SlotData.choose_slip(i, r.press_base(), stop_targets, game.aim, game.allowed)
 	r.request_stop(slip)
 	stop_targets[i] = posmod(r.target, SlotData.STRIPS[i].size())
 	sound.play("stop")
@@ -294,10 +311,10 @@ func _on_reel_stopped(_r: Reel) -> void:
 		_finish_game()
 
 func _refill() -> void:
-	credit += SlotData.START_CREDIT
+	game.credit += SlotData.START_CREDIT
 	_set_message("メダルを補充しました")
 	_refresh()
-	_save()
+	game.save(SAVE_PATH)
 
 # ---------------------------------------------------------------- 判定
 
@@ -305,106 +322,51 @@ func _finish_game() -> void:
 	var windows := []
 	for r in reels:
 		windows.append(r.window())
-	var wins := SlotData.evaluate(windows)
+	var res := game.finish_game(windows)
 
-	var was_bonus := bonus_type != Role.NONE
-	if was_bonus:
-		bonus_left -= 1
-
-	var pay := 0
-	var msg := ""
-	var started := Role.NONE
-	for w in wins:
-		var role: int = w["role"]
+	for w in res["wins"]:
 		var line: Array = SlotData.LINES[w["line"]]
-		match role:
-			Role.BELL:
-				pay += SlotData.BONUS_BELL_PAY if was_bonus else SlotData.PAY[role]
-			Role.MELON, Role.CHERRY:
-				pay += SlotData.PAY[role]
-			Role.REPLAY:
-				replay_next = true
-			Role.BIG, Role.REG:
-				if role != bonus_held:
-					continue
-				started = role
 		for ri in 3:
 			var rows: Array[int] = reels[ri].highlight_rows.duplicate()
 			rows.append(line[ri])
 			reels[ri].set_highlight(rows)
-		if msg == "" and role != Role.BIG and role != Role.REG:
-			msg = SlotData.ROLE_NAMES[role]
-	pay = mini(pay, SlotData.MAX_PAY)
-	credit += pay
-	pay_label.text = str(pay)
 
+	var pay: int = res["pay"]
+	pay_label.text = str(pay)
 	if pay > 0:
 		sound.play("pay")
-		_set_message("%s %d枚" % [msg, pay])
-	elif replay_next:
+		_set_message("%s %d枚" % [SlotData.ROLE_NAMES[res["first_role"]], pay])
+	elif res["replay"]:
 		sound.play("replay")
 		_set_message("リプレイ")
+	elif game.in_bonus():
+		_set_message(_bonus_text())
 
-	if was_bonus and bonus_left <= 0:
-		_set_message("ボーナス終了")
+	if res["bonus_end"] != Role.NONE:
+		_set_message("ボーナス終了　連チャンゾーン突入！")
 		sound.play("end")
-		bonus_type = Role.NONE
-	elif was_bonus and pay == 0 and not replay_next:
-		_set_message("%s 残り %dG" % ["BIG" if bonus_type == Role.BIG else "REG", bonus_left])
+	if res["zone_end"]:
+		_set_message("連チャン終了　%d連" % res["chain_result"])
 
-	if started != Role.NONE:
-		_start_bonus(started)
-	elif bonus_held != Role.NONE and not announced:
+	if res["started"] != Role.NONE:
+		_set_lamp(false)
+		var is_big: bool = res["started"] == Role.BIG
+		var head := ("BIG BONUS！" if is_big else "REG BONUS！")
+		if game.chain > 1:
+			head = "%d連目 %s" % [game.chain, head]
+			_show_big("%d連!" % game.chain, Color(1, 0.4, 0.2))
+		_set_message("%s %dG" % [head, game.bonus_left])
+		sound.play("fanfare")
+	elif game.should_announce():
 		_announce()
 
 	state = State.IDLE
 	_set_stop_buttons(false)
 	_refresh()
-	_save()
+	game.save(SAVE_PATH)
 
 func _announce() -> void:
-	announced = true
+	game.announced = true
 	_set_lamp(true)
 	sound.play("lamp")
 	Input.vibrate_handheld(120)
-
-func _start_bonus(role: int) -> void:
-	bonus_type = role
-	bonus_left = SlotData.BIG_GAMES if role == Role.BIG else SlotData.REG_GAMES
-	bonus_held = Role.NONE
-	announced = false
-	_set_lamp(false)
-	if role == Role.BIG:
-		big_count += 1
-		_set_message("BIG BONUS！ %dG" % bonus_left)
-	else:
-		reg_count += 1
-		_set_message("REG BONUS！ %dG" % bonus_left)
-	sound.play("fanfare")
-
-# ---------------------------------------------------------------- セーブ
-
-func _save() -> void:
-	var cfg := ConfigFile.new()
-	cfg.set_value("slot", "credit", credit)
-	cfg.set_value("slot", "games", games)
-	cfg.set_value("slot", "big", big_count)
-	cfg.set_value("slot", "reg", reg_count)
-	cfg.set_value("slot", "bonus_held", bonus_held)
-	cfg.set_value("slot", "bonus_type", bonus_type)
-	cfg.set_value("slot", "bonus_left", bonus_left)
-	cfg.set_value("slot", "replay_next", replay_next)
-	cfg.save(SAVE_PATH)
-
-func _load() -> void:
-	var cfg := ConfigFile.new()
-	if cfg.load(SAVE_PATH) != OK:
-		return
-	credit = cfg.get_value("slot", "credit", SlotData.START_CREDIT)
-	games = cfg.get_value("slot", "games", 0)
-	big_count = cfg.get_value("slot", "big", 0)
-	reg_count = cfg.get_value("slot", "reg", 0)
-	bonus_held = cfg.get_value("slot", "bonus_held", Role.NONE)
-	bonus_type = cfg.get_value("slot", "bonus_type", Role.NONE)
-	bonus_left = cfg.get_value("slot", "bonus_left", 0)
-	replay_next = cfg.get_value("slot", "replay_next", false)
